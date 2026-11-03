@@ -389,6 +389,10 @@ const CashRegister = () => {
   const sortedBalances = [...balances]
     .filter((balance) => {
       const balanceDate = parseISO(balance.date);
+      if (activeTab === "weekly") {
+        const { start, end } = weeklyBalances[selectedWeek] || {};
+        return start && end && balanceDate >= start && balanceDate <= end;
+      }
       return balanceDate >= startOfMonth(selectedMonth) && balanceDate <= endOfMonth(selectedMonth);
     })
     .sort((a, b) => new Date(b.date) - new Date(a.date));
@@ -454,9 +458,9 @@ const CashRegister = () => {
       <button onClick={() => handleUpdateBalance(entry.id)} className="update-button-cx">
         Atualizar
       </button>
-      {/* <button onClick={() => handleDeleteBalance(entry.id)} className="delete-button-cx">
+       <button onClick={() => handleDeleteBalance(entry.id)} className="delete-button-cx">
         Excluir
-      </button> */}
+      </button>
     </div>
   </li>
 ))}
