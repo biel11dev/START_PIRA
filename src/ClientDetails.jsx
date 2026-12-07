@@ -5,12 +5,16 @@ import { useParams } from "react-router-dom";
 import "./ClientDetails.css";
 import Message from "./Message";
 
+// Produto fictício para lançar um valor pendente sem selecionar produtos (contas antigas).
+const PENDING_VALUE_NAME = "Valor pendente (conta antiga)";
+
 const ClientDetails = ({ clients, setClients }) => {
   const { id } = useParams();
   const [client, setClient] = useState(null);
   const [products, setProducts] = useState([]);
   const [selectedProduct, setSelectedProduct] = useState("");
   const [quantity, setQuantity] = useState("");
+  const [pendingValue, setPendingValue] = useState("");
   const [paidAmount, setPaidAmount] = useState("");
   const [purchaseDate, setPurchaseDate] = useState(new Date().toISOString().substr(0, 10));
   const [editingPurchase, setEditingPurchase] = useState(null);
@@ -50,13 +54,18 @@ const ClientDetails = ({ clients, setClients }) => {
       });
   }, [id]);
 
+  const isPendingValue = selectedProduct === PENDING_VALUE_NAME;
+
   const handleAddPurchase = () => {
-    if (selectedProduct && quantity) {
+    const pending = parseFloat(String(pendingValue).replace(",", "."));
+    const product = products.find((p) => p.name === selectedProduct);
+    const canAdd = isPendingValue ? pending > 0 : product && quantity;
+    if (selectedProduct && canAdd) {
       setLoadingAddPurchase(true); // Ativa o estado de carregamento
-      const product = products.find((p) => p.name === selectedProduct);
-      const total = product.value * parseInt(quantity, 10); // Converter quantity para inteiro
+      const purchaseQuantity = isPendingValue ? 1 : quantity;
+      const total = isPendingValue ? pending : product.value * parseInt(quantity, 10); // Converter quantity para inteiro
       axios
-        .post("https://api-start-pira.vercel.app/api/purchases", { product: selectedProduct, quantity, total, date: purchaseDate, clientId: client.id })
+        .post("https://api-start-pira.vercel.app/api/purchases", { product: selectedProduct, quantity: purchaseQuantity, total, date: purchaseDate, clientId: client.id })
         .then((response) => {
           const updatedTotalDebt = client.totalDebt + total;
           axios
@@ -65,6 +74,7 @@ const ClientDetails = ({ clients, setClients }) => {
               fetchClientDetails(); // Recarregar os detalhes do cliente após adicionar a compra
               setSelectedProduct("");
               setQuantity("");
+              setPendingValue("");
               setPurchaseDate(new Date().toISOString().substr(0, 10));
               setMessage({ type: "success", text: "Compra adicionada com sucesso!" });
               setTimeout(() => {
@@ -259,15 +269,20 @@ const ClientDetails = ({ clients, setClients }) => {
           }
         }}
       >
-        <select value={selectedProduct} onChange={(e) => setSelectedProduct(e.target.value)}>
-          <option value="">Selecione um produto</option>
-          {products.map((product) => (
-            <option key={product.id} value={product.name}>
-              {product.name}
-            </option>
-          ))}
-        </select>
-        <input type="number" value={quantity} onChange={(e) => setQuantity(e.target.value)} placeholder="Quantidade" />
+        <input list="client-products-list" value={selectedProduct} onChange={(e) => setSelectedProduct(e.target.value)} placeholder="Buscar produto" />
+        <datalist id="client-products-list">
+          <option value={PENDING_VALUE_NAME} />
+          {[...products]
+            .sort((a, b) => (a.name || "").localeCompare(b.name || "", "pt-BR", { sensitivity: "base" }))
+            .map((product) => (
+              <option key={product.id} value={product.name} />
+            ))}
+        </datalist>
+        {isPendingValue ? (
+          <input type="number" step="0.01" value={pendingValue} onChange={(e) => setPendingValue(e.target.value)} placeholder="Valor pendente (R$)" />
+        ) : (
+          <input type="number" value={quantity} onChange={(e) => setQuantity(e.target.value)} placeholder="Quantidade" />
+        )}
         <input className="date-style" type="date" value={purchaseDate} onChange={(e) => setPurchaseDate(e.target.value)} />
         <button onClick={handleAddPurchase} disabled={loadingAddPurchase}>
           {loadingAddPurchase ? <FaSpinner className="loading-iconnn" /> : "Adicionar Compra"}

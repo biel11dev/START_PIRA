@@ -5,6 +5,7 @@ import * as XLSX from "xlsx";
 import Message from "./Message";
 import { AuthContext } from "./AuthContext";
 import "./BaseProduto.css";
+import { ListasComponentesModal, ImportarListaModal } from "./ListasComponentes";
 
 const API_URL = "https://api-start-pira.vercel.app";
 
@@ -68,6 +69,8 @@ const ProductList = () => {
   const [novaOpcaoConsumo, setNovaOpcaoConsumo] = useState('1');
   const [editOpcaoValorId, setEditOpcaoValorId] = useState(null); // opcaoId em edição do valor adicional
   const [editOpcaoValorValue, setEditOpcaoValorValue] = useState('0');
+  const [showListasModal, setShowListasModal] = useState(false); // listas salvas de componentes
+  const [importGrupoId, setImportGrupoId] = useState(null); // composicaoId que receberá a lista importada
 
   // ============ VARIAÇÃO DE VENDA (COMBO) ============
   const [showComboModal, setShowComboModal] = useState(false);
@@ -908,6 +911,9 @@ const ProductList = () => {
             onChange={(e) => setSearchTerm(e.target.value)}
           />
         </div>
+        <button className="bp-btn-listas" onClick={() => setShowListasModal(true)}>
+          <FaLayerGroup /> Listas de Componentes
+        </button>
         <button className="bp-btn-entrada" onClick={openEntradaModal}>
           <FaPlus /> Entrada de Estoque
         </button>
@@ -1655,9 +1661,14 @@ const ProductList = () => {
                           </div>
                         </div>
                       ) : (
-                        <button className="bp-comp-add-opcao-btn" onClick={() => setNovaOpcaoComp(comp.id)}>
-                          <FaPlus /> Adicionar Opção
-                        </button>
+                        <>
+                          <button className="bp-comp-add-opcao-btn" onClick={() => setNovaOpcaoComp(comp.id)}>
+                            <FaPlus /> Adicionar Opção
+                          </button>
+                          <button className="bp-comp-add-opcao-btn" onClick={() => setImportGrupoId(comp.id)}>
+                            <FaLayerGroup /> Importar Lista Salva
+                          </button>
+                        </>
                       )}
                     </div>
                   </div>
@@ -1699,6 +1710,31 @@ const ProductList = () => {
             )}
           </div>
         </div>
+      )}
+
+      {importGrupoId != null && (
+        <ImportarListaModal
+          apiUrl={API_URL}
+          composicaoId={importGrupoId}
+          onClose={() => setImportGrupoId(null)}
+          onImportado={refreshComposicoes}
+          onMessage={(text, type) => {
+            setMessage({ show: true, text, type });
+            setTimeout(() => setMessage(null), 4000);
+          }}
+        />
+      )}
+
+      {showListasModal && (
+        <ListasComponentesModal
+          apiUrl={API_URL}
+          estoque={estoqueItems}
+          onClose={() => setShowListasModal(false)}
+          onMessage={(text, type) => {
+            setMessage({ show: true, text, type });
+            setTimeout(() => setMessage(null), 4000);
+          }}
+        />
       )}
 
       {/* ===== MODAL ESTOQUE MÍNIMO ===== */}

@@ -923,6 +923,37 @@
   box-shadow: 0 4px 16px rgba(40, 167, 69, 0.4);
 }
 
+/* Botão Listas de Componentes */
+.bp-btn-listas {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 24px;
+  margin-top: 68px;
+  background: #6c5ce7;
+  color: white;
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 15px;
+  transition: all 0.3s ease;
+  white-space: nowrap;
+  text-shadow: none;
+}
+
+.bp-btn-listas:hover {
+  background: #574bd2;
+  transform: translateY(-2px);
+}
+
+.bp-lista-dica {
+  font-size: 0.85rem;
+  color: #636e72;
+  text-shadow: none;
+  margin: 0 0 12px;
+}
+
 /* ============ MODAL ENTRADA DE ESTOQUE ============ */
 .bp-modal-entrada {
   width: 450px;
@@ -1285,6 +1316,11 @@
   }
 
   .bp-btn-entrada {
+    margin-top: 0;
+    justify-content: center;
+  }
+
+  .bp-btn-listas {
     margin-top: 0;
     justify-content: center;
   }
