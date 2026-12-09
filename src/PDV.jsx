@@ -143,6 +143,8 @@ const PDV = () => {
   const [showComandasModal, setShowComandasModal] = useState(false);
   const [comandasClienteDetail, setComandasClienteDetail] = useState(null);
   const [isLoadingComandas, setIsLoadingComandas] = useState(false);
+ const [isLoadingComandasAbertas, setIsLoadingComandasAbertas] = useState(false);
+ const [comandasAbertasCliente, setComandasAbertasCliente] = useState(null);
   const [clientDropdownOpen, setClientDropdownOpen] = useState(false);
   const [showFecharComandaModal, setShowFecharComandaModal] = useState(false);
   const [comandaParaFechar, setComandaParaFechar] = useState(null);
@@ -832,7 +834,16 @@ const PDV = () => {
     }
   };
 
-  // COMANDAS - ver detalhe do cliente (purchases/payments)
+  // COMANDAS ABERTAS do cliente (distinto do fiado)
+  const verComandasAbertasCliente = async (client) => {
+    setIsLoadingComandasAbertas(true);
+    const lista = await fetchComandasPendentes();
+    const doCliente = lista.find(c => c.id === client.id);
+    setComandasAbertasCliente(doCliente || { id: client.id, name: client.name, comandas: [], totalComandas: 0 });
+    setIsLoadingComandasAbertas(false);
+  };
+
+  // FIADO - ver detalhe do cliente (purchases/payments)
   const fetchClienteDetail = async (clientId) => {
     setIsLoadingComandas(true);
     try {
@@ -5040,7 +5051,16 @@ const PDV = () => {
                       onClick={() => fetchClienteDetail(selectedClient.id)}
                       disabled={isLoadingComandas}
                     >
-                      {isLoadingComandas ? <FaSpinner className="loading-iconn" /> : <><FaEye size={12} /> Ver Comandas</>}
+                      {isLoadingComandas ? <FaSpinner className="loading-iconn" /> : <><FaEye size={12} /> Ver Fiado</>}
+                    </button>
+                  )}
+                  {selectedClient && (
+                    <button
+                      className="pdv-ver-comandas-btn"
+                      onClick={() => verComandasAbertasCliente(selectedClient)}
+                      disabled={isLoadingComandasAbertas}
+                    >
+                      {isLoadingComandasAbertas ? <FaSpinner className="loading-iconn" /> : <><FaEye size={12} /> Ver Comandas</>}
                     </button>
                   )}
                 </div>
@@ -5247,7 +5267,7 @@ const PDV = () => {
         <div className="modal">
           <div className="modal-content pdv-comandas-modal">
             <div className="pdv-comandas-header">
-              <h3>Comandas — {comandasClienteDetail.name}</h3>
+              <h3>Fiado — {comandasClienteDetail.name}</h3>
               <button className="pdv-comandas-close" onClick={() => setShowComandasModal(false)}><FaTimes /></button>
             </div>
 
@@ -5325,7 +5345,63 @@ const PDV = () => {
         </div>
       )}
 
-      {/* ========== ABA PEDIDOS ========== */}
+      {/* Modal de Comandas em aberto do cliente */}
+ {comandasAbertasCliente && (
+ <div className="modal">
+ <div className="modal-content pdv-comandas-modal">
+ <div className="pdv-comandas-header">
+ <h3>Comandas — {comandasAbertasCliente.name}</h3>
+ <button className="pdv-comandas-close" onClick={() => setComandasAbertasCliente(null)}><FaTimes /></button>
+ </div>
+
+ <div className="pdv-comandas-summary-bar">
+ <div className="pdv-comandas-summary-item">
+ <span>Total em aberto</span>
+ <strong className="pdv-debt-value">{formatCurrency(comandasAbertasCliente.totalComandas || 0)}</strong>
+ </div>
+ <div className="pdv-comandas-summary-item">
+ <span>Comandas</span>
+ <strong>{(comandasAbertasCliente.comandas || []).length}</strong>
+ </div>
+ </div>
+
+ {(comandasAbertasCliente.comandas || []).length > 0 ? (
+ <div className="pdv-comandas-table-wrap">
+ <table className="pdv-comandas-table">
+ <thead>
+ <tr>
+ <th>#</th>
+ <th>Itens</th>
+ <th>Total</th>
+ <th>Aberta em</th>
+ </tr>
+ </thead>
+ <tbody>
+ {comandasAbertasCliente.comandas.map(cmd => (
+ <tr key={cmd.id}>
+ <td>{cmd.id}</td>
+ <td>{(cmd.items || []).map(i => `${i.quantity}x ${i.productName}`).join(", ")}</td>
+ <td>{formatCurrency(cmd.total)}</td>
+ <td>{new Date(cmd.createdAt).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</td>
+ </tr>
+ ))}
+ </tbody>
+ </table>
+ </div>
+ ) : (
+ <div className="pdv-comandas-empty">Nenhuma comanda em aberto.</div>
+ )}
+
+ <div className="pdv-comandas-footer">
+ <button className="pdv-comandas-close-btn" onClick={() => setComandasAbertasCliente(null)}>
+ Fechar
+ </button>
+ </div>
+ </div>
+ </div>
+ )}
+
+ {/* ========== ABA PEDIDOS ========== */}
       {activeTab === "pedidos" && (
         <div className="pdv-pedidos-section">
           {/* Sub-abas: Histórico x Pedidos Online */}
