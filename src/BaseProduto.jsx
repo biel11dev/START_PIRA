@@ -1,4 +1,5 @@
 import axios from "axios";
+import { contemTexto } from "./normalizarEntrada";
 import React, { useContext, useEffect, useState } from "react";
 import { FaSpinner, FaExchangeAlt, FaPlus, FaBoxOpen, FaLayerGroup, FaTrash, FaTimes, FaCheck, FaBell, FaPen, FaTint } from "react-icons/fa";
 import * as XLSX from "xlsx";
@@ -47,6 +48,9 @@ const ProductList = () => {
   // Edição
   const [editingProduct, setEditingProduct] = useState(null);
   const [editingProductData, setEditingProductData] = useState({});
+  const [showFollowUpModal, setShowFollowUpModal] = useState(false);
+  const [followUpDraft, setFollowUpDraft] = useState({ inicio: "", fim: "" });
+  const [followUpErro, setFollowUpErro] = useState("");
 
   // Confirmação de exclusão
   const [confirmDelete, setConfirmDelete] = useState({ show: false, id: null });
@@ -104,7 +108,7 @@ const ProductList = () => {
   // Filtrar estoque
   useEffect(() => {
     const filtered = estoqueItems.filter(
-      (item) => item.name.toLowerCase().includes(searchTerm.toLowerCase())
+      (item) => contemTexto(item.name, searchTerm)
     );
     setFilteredItems(filtered);
   }, [searchTerm, estoqueItems]);
@@ -113,7 +117,7 @@ const ProductList = () => {
   useEffect(() => {
     if (productSearch.length > 0) {
       const filtered = catalogProducts.filter(p =>
-        p.name.toLowerCase().includes(productSearch.toLowerCase())
+        contemTexto(p.name, productSearch)
       );
       setFilteredCatalog(filtered.slice(0, 20));
       setShowCatalogDropdown(true);
@@ -499,17 +503,49 @@ const ProductList = () => {
       valuecusto: product.valuecusto,
       categoryId: product.categoria_Id || "",
       contabiliza: product.contabiliza !== false, // default true
+      // Período já agendado: o fim é o início + recorrência
+      followUpInicio: product.followUpInicio ? String(product.followUpInicio).slice(0, 10) : "",
+      followUpFim: product.followUpInicio && product.followUpIntervaloDias
+        ? new Date(Date.parse(String(product.followUpInicio).slice(0, 10)) + product.followUpIntervaloDias * 86400000).toISOString().slice(0, 10)
+        : "",
     });
+  };
+
+  const hojeISO = () => {
+    const n = new Date();
+    return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, "0")}-${String(n.getDate()).padStart(2, "0")}`;
+  };
+
+  const diasEntreDatas = (a, b) => Math.round((Date.parse(a) - Date.parse(b)) / 86400000);
+
+  const abrirModalFollowUp = () => {
+    const hoje = hojeISO();
+    setFollowUpDraft({
+      inicio: editingProductData.followUpInicio || hoje,
+      fim: editingProductData.followUpFim || editingProductData.followUpInicio || hoje,
+    });
+    setFollowUpErro("");
+    setShowFollowUpModal(true);
+  };
+
+  const confirmarFollowUp = () => {
+    const { inicio, fim } = followUpDraft;
+    if (!inicio || !fim) return setFollowUpErro("Informe as duas datas.");
+    if (diasEntreDatas(inicio, hojeISO()) < 0) return setFollowUpErro("A data inicial não pode ser anterior a hoje.");
+    if (diasEntreDatas(fim, inicio) < 0) return setFollowUpErro("A data final não pode ser anterior à inicial.");
+    setEditingProductData({ ...editingProductData, contabiliza: false, followUpInicio: inicio, followUpFim: fim });
+    setShowFollowUpModal(false);
   };
 
   const handleSaveProduct = () => {
     if (!editingProduct) return;
-    const { name, quantity, unit, value, valuecusto, categoryId, contabiliza } = editingProductData;
+    const { name, quantity, unit, value, valuecusto, categoryId, contabiliza, followUpInicio, followUpFim } = editingProductData;
     const finalCategoryId = categoryId ? parseInt(categoryId) : null;
     axios
       .put(`${API_URL}/api/estoque_prod/${editingProduct}`, {
         name, quantity, unit, value, valuecusto, categoryId: finalCategoryId,
-        contabiliza: contabiliza !== false
+        contabiliza: contabiliza !== false,
+        ...(contabiliza === false && followUpInicio ? { followUpInicio, followUpFim } : {})
       })
       .then((res) => {
         setEstoqueItems(estoqueItems.map(item => item.id === editingProduct ? res.data : item));
@@ -1031,14 +1067,26 @@ const ProductList = () => {
                                   <label className="bp-edit-label">CONTABILIZA?</label>
                                   <button
                                     className={`bp-contabiliza-toggle ${editingProductData.contabiliza !== false ? 'bp-contabiliza-toggle--sim' : 'bp-contabiliza-toggle--nao'}`}
-                                    onClick={() => setEditingProductData({ ...editingProductData, contabiliza: !editingProductData.contabiliza })}
+                                    onClick={() => {
+                                      if (editingProductData.contabiliza !== false) abrirModalFollowUp();
+                                      else setEditingProductData({ ...editingProductData, contabiliza: true, followUpInicio: "", followUpFim: "" });
+                                    }}
                                     type="button"
                                   >
                                     {editingProductData.contabiliza !== false ? 'S' : 'N'}
                                   </button>
                                   <span className="bp-contabiliza-hint">
-                                    {editingProductData.contabiliza !== false ? 'Baixa estoque automaticamente' : 'Descartável — segue follow-up semanal'}
+                                    {editingProductData.contabiliza !== false
+                                      ? 'Baixa estoque automaticamente'
+                                      : editingProductData.followUpInicio
+                                        ? `Descartável — follow-up a partir de ${editingProductData.followUpInicio.split('-').reverse().join('/')}, a cada ${Math.max(1, diasEntreDatas(editingProductData.followUpFim, editingProductData.followUpInicio))} dia(s)`
+                                        : 'Descartável — segue follow-up semanal'}
                                   </span>
+                                  {editingProductData.contabiliza === false && (
+                                    <button type="button" className="bp-followup-periodo-btn" onClick={abrirModalFollowUp}>
+                                      {editingProductData.followUpInicio ? 'Alterar período' : 'Definir período'}
+                                    </button>
+                                  )}
                                 </div>
                                 <div className="bp-edit-buttons">
                                   <button className="bp-btn-save" onClick={handleSaveProduct}>Salvar</button>
@@ -1429,6 +1477,44 @@ const ProductList = () => {
         </div>
       )}
 
+      {/* Período do follow-up (item que não contabiliza estoque) */}
+      {showFollowUpModal && (
+        <div className="bp-modal">
+          <div className="bp-modal-content bp-modal-followup">
+            <h3 className="bp-modal-title"><FaBell /> Período do follow-up</h3>
+            <p className="bp-followup-texto">
+              Informe quando a primeira verificação deste item deve aparecer. A duração do período define a recorrência das próximas verificações.
+            </p>
+            <label className="bp-followup-label">De</label>
+            <input
+              className="bp-modal-input"
+              type="date"
+              min={hojeISO()}
+              value={followUpDraft.inicio}
+              onChange={(e) => { setFollowUpDraft({ ...followUpDraft, inicio: e.target.value, fim: followUpDraft.fim < e.target.value ? e.target.value : followUpDraft.fim }); setFollowUpErro(""); }}
+            />
+            <label className="bp-followup-label">Até</label>
+            <input
+              className="bp-modal-input"
+              type="date"
+              min={followUpDraft.inicio || hojeISO()}
+              value={followUpDraft.fim}
+              onChange={(e) => { setFollowUpDraft({ ...followUpDraft, fim: e.target.value }); setFollowUpErro(""); }}
+            />
+            {followUpDraft.inicio && followUpDraft.fim && diasEntreDatas(followUpDraft.fim, followUpDraft.inicio) >= 0 && (
+              <p className="bp-followup-info">
+                Recorrência: a cada {Math.max(1, diasEntreDatas(followUpDraft.fim, followUpDraft.inicio))} dia(s), a partir de {followUpDraft.inicio.split('-').reverse().join('/')}.
+              </p>
+            )}
+            {followUpErro && <p className="bp-followup-erro">{followUpErro}</p>}
+            <div className="bp-modal-buttons">
+              <button onClick={confirmarFollowUp}>Confirmar</button>
+              <button onClick={() => setShowFollowUpModal(false)}>Cancelar</button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Confirmação de exclusão com senha */}
       {confirmDelete.show && (
         <div className="bp-modal">
@@ -1635,7 +1721,7 @@ const ProductList = () => {
                             {(() => {
                               const alreadyLinked = new Set(comp.opcoes.map(o => o.estoqueId).filter(Boolean));
                               const filtered = estoqueList.filter(e =>
-                                e.name.toLowerCase().includes(opcaoPicker.search.toLowerCase()) &&
+                                contemTexto(e.name, opcaoPicker.search) &&
                                 !alreadyLinked.has(e.id)
                               );
                               if (filtered.length === 0 && !opcaoPicker.search) return (

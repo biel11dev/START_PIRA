@@ -2228,3 +2228,11 @@
   vertical-align: middle;
   cursor: default;
 }
+/* Período do follow-up */
+.bp-modal-followup { text-align: left; width: 360px; }
+.bp-followup-texto { font-size: 13px; color: #555; margin: 0 0 12px; text-shadow: none; }
+.bp-followup-label { display: block; font-size: 12px; font-weight: 600; color: #333; margin-bottom: 4px; text-shadow: none; }
+.bp-modal-followup .bp-modal-input { margin-bottom: 12px; }
+.bp-followup-info { font-size: 13px; color: #28a745; margin: 0 0 12px; text-shadow: none; }
+.bp-followup-erro { font-size: 13px; color: #dc3545; margin: 0 0 12px; text-shadow: none; }
+.bp-followup-periodo-btn { margin-left: 8px; padding: 4px 10px; border: 1px solid #fff; border-radius: 4px; background: transparent; color: #fff; cursor: pointer; font-size: 12px; }

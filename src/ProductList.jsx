@@ -1,4 +1,5 @@
 import axios from "axios";
+import { contemTexto } from "./normalizarEntrada";
 import React, { useEffect, useState } from "react";
 import { FaSpinner, FaShoppingCart, FaBell, FaRedo, FaCheck } from "react-icons/fa";
 import * as XLSX from "xlsx";
@@ -129,7 +130,7 @@ const ProductList = () => {
 
   useEffect(() => {
     const filtered = products.filter(
-      (product) => product.name.toLowerCase().includes(searchTerm.toLowerCase())
+      (product) => contemTexto(product.name, searchTerm)
     );
     setFilteredProducts(filtered);
   }, [searchTerm, products]);
@@ -879,7 +880,7 @@ const ProductList = () => {
               </span>
             </li>
             {Object.keys(unitEquivalences)
-              .filter((u) => u !== "UNIDADE" && u.toLowerCase().includes(unitFilter.toLowerCase()))
+              .filter((u) => u !== "UNIDADE" && contemTexto(u, unitFilter))
               .map((u, index) => (
               <li key={index} className="unit-item">
                 <span className="unit-name" onClick={() => handleUnitSelection(u)}>
@@ -969,7 +970,7 @@ const ProductList = () => {
                 />
               </li>
               {categories
-                .filter((category) => category.name.toLowerCase().includes(categoryFilter.toLowerCase()))
+                .filter((category) => contemTexto(category.name, categoryFilter))
                 .map((category) => (
                   <React.Fragment key={category.id}>
                     <li className="unit-item">
@@ -997,7 +998,7 @@ const ProductList = () => {
                       </button>
                     </li>
                     {category.subcategories && category.subcategories
-                      .filter((subcategory) => subcategory.name.toLowerCase().includes(categoryFilter.toLowerCase()))
+                      .filter((subcategory) => contemTexto(subcategory.name, categoryFilter))
                       .map((subcategory) => (
                         <li key={subcategory.id} className="unit-item" style={{ paddingLeft: '20px' }}>
                           <span

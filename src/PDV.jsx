@@ -1,4 +1,5 @@
 import axios from "axios";
+import { contemTexto } from "./normalizarEntrada";
 import React, { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { FaSpinner, FaPlus, FaCashRegister, FaCog, FaTrash, FaHandHoldingUsd, FaTrophy, FaSlidersH, FaCamera, FaCheck, FaArrowRight, FaArrowLeft, FaImage, FaTag, FaLock, FaUserPlus, FaSearch, FaEye, FaTimes, FaMoneyBillWave, FaExclamationTriangle, FaHistory, FaDoorOpen, FaDoorClosed, FaArrowDown, FaArrowUp, FaGlassWhiskey, FaPercent, FaUserTie, FaBoxOpen, FaLayerGroup, FaWhatsapp, FaShoppingBag, FaMapMarkerAlt, FaPhone, FaClock, FaQrcode, FaCopy } from "react-icons/fa";
 import "./PDV.css";
@@ -59,6 +60,8 @@ const PDV = () => {
   // SAQUE (troco via máquina)
   const [saqueValor, setSaqueValor] = useState("");
   const [saqueObservacao, setSaqueObservacao] = useState("");
+  const [saqueDescontoTipo, setSaqueDescontoTipo] = useState(""); // "" | percentual | valor (desconto negociado na taxa do saque)
+  const [saqueDescontoValor, setSaqueDescontoValor] = useState("");
   const [saqueFormaPagamento, setSaqueFormaPagamento] = useState("");
   const [saqueCobrando, setSaqueCobrando] = useState(null); // valor cobrado (saque + taxa) enquanto o Pix/maquininha do saque está aberto
   const [isLoadingSaque, setIsLoadingSaque] = useState(false);
@@ -118,6 +121,11 @@ const PDV = () => {
   const [pixError, setPixError] = useState("");
   const [pixCopiado, setPixCopiado] = useState(false);
   const pixPollRef = useRef(null);
+  const pixVerificarTimerRef = useRef(null);
+  const pixFinalizandoRef = useRef(false);
+  const [pixPodeVerificar, setPixPodeVerificar] = useState(false); // libera a consulta manual após 45s
+  const [pixVerificando, setPixVerificando] = useState(false);
+  const [pixAviso, setPixAviso] = useState("");
   const pixPendingSaleRef = useRef(null); // { paymentMethodStr, needsVale }
 
   // DESCONTO/CUPOM
@@ -257,7 +265,7 @@ const PDV = () => {
   useEffect(() => {
     // Filtrar produtos baseado no termo de busca
     const filtered = products.filter(
-      (product) => product.name.toLowerCase().includes(searchTerm.toLowerCase())
+      (product) => contemTexto(product.name, searchTerm)
     );
     setFilteredProducts(filtered);
   }, [searchTerm, products]);
@@ -268,23 +276,40 @@ const PDV = () => {
     setTotal(newTotal);
   }, [cart]);
 
-  // Calcular desconto e total final
+  // Saque junto da venda: cliente recebe em dinheiro e paga o valor + taxa na máquina
+  const saqueVendaNum = parseFloat(saqueVendaValor) || 0;
+  const saqueVendaFeeBruta = saqueVendaNum > 0 ? saqueVendaNum * (taxaSaque / 100) : 0;
+
+  // Calcular desconto e total final. O desconto manual incide sobre produtos + taxa do saque
+  // (rateado proporcionalmente); cupom incide só sobre os produtos.
   const calcDesconto = () => {
     if (cupomAplicado) {
       if (cupomAplicado.tipo === "PERCENTUAL") return total * (cupomAplicado.valor / 100);
       return Math.min(cupomAplicado.valor, total);
     }
-    if (descontoTipo === "percentual" && descontoValor) return total * (parseFloat(String(descontoValor).replace(',', '.')) / 100);
-    if (descontoTipo === "valor" && descontoValor) return Math.min(parseFloat(String(descontoValor).replace(',', '.')), total);
+    const base = total + saqueVendaFeeBruta;
+    if (descontoTipo === "percentual" && descontoValor) return Math.min(base * (parseFloat(String(descontoValor).replace(',', '.')) / 100), base);
+    if (descontoTipo === "valor" && descontoValor) return Math.min(parseFloat(String(descontoValor).replace(',', '.')), base);
     return 0;
   };
   const desconto = calcDesconto();
-  const finalTotal = Math.max(total - desconto, 0);
-  // Saque junto da venda: cliente recebe em dinheiro e paga o valor + taxa na máquina
-  const saqueVendaNum = parseFloat(saqueVendaValor) || 0;
-  const saqueVendaFee = saqueVendaNum > 0 ? saqueVendaNum * (taxaSaque / 100) : 0;
+  const descontoSaque = !cupomAplicado && saqueVendaFeeBruta > 0 ? Number(((desconto * saqueVendaFeeBruta) / (total + saqueVendaFeeBruta)).toFixed(2)) : 0;
+  const descontoProdutos = desconto - descontoSaque;
+  const finalTotal = Math.max(total - descontoProdutos, 0);
+  const saqueVendaFee = Math.max(saqueVendaFeeBruta - descontoSaque, 0);
   const saqueVendaCobrar = saqueVendaNum + saqueVendaFee; // acréscimo cobrado na máquina pelo saque
   const valorCobrado = finalTotal + saqueVendaCobrar; // total efetivamente cobrado do cliente
+
+  // Saque avulso (aba Saque): desconto negociado abate só a taxa, nunca o valor entregue
+  const calcDescontoSaque = (valor) => {
+    const fee = valor * (taxaSaque / 100);
+    const v = parseFloat(String(saqueDescontoValor).replace(",", "."));
+    if (!saqueDescontoTipo || !(v > 0)) return 0;
+    const d = saqueDescontoTipo === "percentual" ? (fee * v) / 100 : v;
+    return Number(Math.min(d, fee).toFixed(2));
+  };
+  const saqueAvulsoNum = parseFloat(saqueValor) || 0;
+  const saqueAvulsoDesconto = calcDescontoSaque(saqueAvulsoNum);
   const somaSplit = splitPayments.reduce((sum, s) => sum + (parseFloat(s.valor) || 0), 0);
 
   const getFormaNome = (valor) => {
@@ -483,6 +508,27 @@ const PDV = () => {
     }
   };
 
+  // Taxa (%) da maquininha/Pix descontada do valor da venda nesta forma de pagamento
+  const handleSalvarTaxaForma = async (forma, texto) => {
+    const perc = parseFloat(String(texto).replace(",", "."));
+    if (isNaN(perc) || perc < 0 || perc > 100) {
+      setMessage({ show: true, text: "Taxa inválida. Informe um percentual entre 0 e 100.", type: "error" });
+      setTimeout(() => setMessage(null), 3000);
+      fetchFormasPagamento();
+      return;
+    }
+    if (perc === (forma.taxaPercentual || 0)) return;
+    try {
+      await axios.put(`${API_URL}/api/pdv-formas-pagamento/${forma.id}`, { taxaPercentual: perc });
+      fetchFormasPagamento();
+      setMessage({ show: true, text: `Taxa de ${forma.nome} atualizada para ${perc}%.`, type: "success" });
+      setTimeout(() => setMessage(null), 3000);
+    } catch (e) {
+      setMessage({ show: true, text: e.response?.data?.error || "Erro ao salvar a taxa!", type: "error" });
+      setTimeout(() => setMessage(null), 3000);
+    }
+  };
+
   // Retorna a config Point de uma forma de pagamento (pelo valor interno)
   const getFormaPoint = (valor) => {
     const f = formasPagamento.find((fp) => fp.valor === valor);
@@ -519,7 +565,7 @@ const PDV = () => {
       splitPayments: isSplitPayment ? splitPayments.filter((s) => s.forma && s.valor).map((s) => ({ forma: s.forma, valor: parseFloat(s.valor) })) : null,
       pendente: needsPendente && selectedClient ? { clientId: selectedClient.id } : null,
       vale: needsVale ? { password: valePassword } : null,
-      saque: saqueVendaNum > 0 ? { valor: saqueVendaNum, taxa: taxaSaque } : null,
+      saque: saqueVendaNum > 0 ? { valor: saqueVendaNum, taxa: taxaSaque, desconto: descontoSaque } : null,
       subtotal: total,
       finalTotal: finalTotal,
     };
@@ -677,16 +723,23 @@ const PDV = () => {
       clearInterval(pixPollRef.current);
       pixPollRef.current = null;
     }
+    if (pixVerificarTimerRef.current) {
+      clearTimeout(pixVerificarTimerRef.current);
+      pixVerificarTimerRef.current = null;
+    }
+    setPixPodeVerificar(false);
   };
 
   // Gera a cobrança Pix e abre o modal com o QR na tela.
   const iniciarPagamentoPix = async (paymentMethodStr, needsVale, saque = null) => {
     setIsLoading(true);
     setPixError("");
+    setPixAviso("");
     setPixData(null);
     setPixCopiado(false);
     setPixStatus("creating");
     setShowPixModal(true);
+    pixFinalizandoRef.current = false;
     pixPendingSaleRef.current = { paymentMethodStr, needsVale, saque };
     const valorPix = saque ? saque.cobrar : valorCobrado;
     try {
@@ -720,31 +773,55 @@ const PDV = () => {
     }
   };
 
+  // Consulta o status do Pix (polling automático ou verificação manual)
+  const consultarPix = async (pixId, manual = false) => {
+    try {
+      const response = await axios.get(`${API_URL}/api/point/pix/${pixId}`);
+      const st = response.data.status;
+      if (st === "processed") {
+        if (pixFinalizandoRef.current) return;
+        pixFinalizandoRef.current = true;
+        stopPixPolling();
+        try {
+          await finalizarVendaPix(pixId);
+        } finally {
+          pixFinalizandoRef.current = false;
+        }
+      } else if (st === "canceled" || st === "failed" || st === "expired") {
+        stopPixPolling();
+        setPixStatus(st);
+        setPixError(
+          st === "expired" ? "O Pix expirou. Gere um novo e tente novamente."
+            : st === "canceled" ? "Pagamento cancelado."
+              : "Pagamento não concluído. Tente novamente."
+        );
+      } else {
+        setPixStatus("waiting");
+        if (manual) setPixAviso("O pagamento ainda não foi identificado. Confirme com o cliente se o Pix foi concluído e consulte novamente em instantes.");
+      }
+    } catch (error) {
+      // Erros transitórios de rede não interrompem o polling
+      console.error("Erro ao consultar status do Pix:", error?.response?.data || error.message);
+      if (manual) setPixAviso(error?.response?.data?.error || "Não foi possível consultar o Pix agora. Tente novamente.");
+    }
+  };
+
   const iniciarPollingPix = (pixId) => {
     stopPixPolling();
-    pixPollRef.current = setInterval(async () => {
-      try {
-        const response = await axios.get(`${API_URL}/api/point/pix/${pixId}`);
-        const st = response.data.status;
-        if (st === "processed") {
-          stopPixPolling();
-          await finalizarVendaPix(pixId);
-        } else if (st === "canceled" || st === "failed" || st === "expired") {
-          stopPixPolling();
-          setPixStatus(st);
-          setPixError(
-            st === "expired" ? "O Pix expirou. Gere um novo e tente novamente."
-              : st === "canceled" ? "Pagamento cancelado."
-                : "Pagamento não concluído. Tente novamente."
-          );
-        } else {
-          setPixStatus("waiting");
-        }
-      } catch (error) {
-        // Erros transitórios de rede não interrompem o polling
-        console.error("Erro ao consultar status do Pix:", error?.response?.data || error.message);
-      }
-    }, 3000);
+    pixPollRef.current = setInterval(() => consultarPix(pixId), 3000);
+    // Após 45s sem confirmação, libera a consulta manual ao Mercado Pago
+    pixVerificarTimerRef.current = setTimeout(() => setPixPodeVerificar(true), 45000);
+  };
+
+  const verificarPixManual = async () => {
+    if (!pixData?.id || pixVerificando) return;
+    setPixVerificando(true);
+    setPixAviso("");
+    try {
+      await consultarPix(pixData.id, true);
+    } finally {
+      setPixVerificando(false);
+    }
   };
 
   // Pix aprovado → cria a venda e vincula o saleId à order.
@@ -802,9 +879,21 @@ const PDV = () => {
     setPixData(null);
     setPixStatus("");
     setPixError("");
+    setPixAviso("");
     setPixCopiado(false);
     setSaqueCobrando(null);
     pixPendingSaleRef.current = null;
+  };
+
+  // Com o Pix já gerado, sair não cancela a cobrança nem finaliza a venda: exige confirmação
+  const sairModalPix = () => {
+    if (pixStatus === "waiting" && pixData?.id) {
+      const ok = window.confirm(
+        "O Pix já foi gerado. Se sair agora, a venda NÃO será finalizada nem cancelada e um pagamento feito depois não será registrado automaticamente.\n\nDeseja sair mesmo assim?"
+      );
+      if (!ok) return;
+    }
+    fecharModalPix();
   };
 
   // CLIENTES FIADO - fetch para fluxo Pendente
@@ -1783,16 +1872,18 @@ const PDV = () => {
   };
 
   // Grava o saque e limpa o formulário (chamado direto ou após aprovação do Pix/maquininha)
-  const registrarSaque = async ({ valor, obs, formaValor, formaNome }) => {
+  const registrarSaque = async ({ valor, obs, formaValor, formaNome, desconto }) => {
     const token = localStorage.getItem("authToken");
     await axios.post(
       `${API_URL}/api/pdv-saque`,
-      { valor, observacao: obs, formaPagamento: formaValor, formaPagamentoNome: formaNome },
+      { valor, observacao: obs, formaPagamento: formaValor, formaPagamentoNome: formaNome, desconto: desconto || 0 },
       { headers: token ? { Authorization: `Bearer ${token}` } : {} }
     );
     await fetchCaixaAtual();
     setSaqueValor("");
     setSaqueObservacao("");
+    setSaqueDescontoTipo("");
+    setSaqueDescontoValor("");
     setSaqueFormaPagamento("");
   };
 
@@ -1822,12 +1913,14 @@ const PDV = () => {
     }
     const forma = formasPagamento.find((f) => f.valor === saqueFormaPagamento);
     const formaNome = getFormaNome(saqueFormaPagamento);
+    const descontoDoSaque = calcDescontoSaque(valorNum);
     const saque = {
       valor: valorNum,
       obs: saqueObservacao,
       formaValor: saqueFormaPagamento,
       formaNome,
-      cobrar: Number((valorNum * (1 + taxaSaque / 100)).toFixed(2)),
+      desconto: descontoDoSaque,
+      cobrar: Number((valorNum * (1 + taxaSaque / 100) - descontoDoSaque).toFixed(2)),
     };
     const pixOnline = !!(pointConfig?.tokenConfigured && forma?.pointEnabled && forma?.pointType === "pix_online");
     const pointForma = !pixOnline && pointConfig?.configured && forma?.pointType !== "pix_online" ? getFormaPoint(saqueFormaPagamento) : null;
@@ -2402,7 +2495,7 @@ const PDV = () => {
       splitPayments: isSplitPayment ? splitPayments.filter(s => s.forma && s.valor).map(s => ({ forma: s.forma, valor: parseFloat(s.valor) })) : null,
       pendente: needsPendente && selectedClient ? { clientId: selectedClient.id } : null,
       vale: needsVale ? { password: valePassword } : null,
-      saque: saqueVendaNum > 0 ? { valor: saqueVendaNum, taxa: taxaSaque } : null,
+      saque: saqueVendaNum > 0 ? { valor: saqueVendaNum, taxa: taxaSaque, desconto: descontoSaque } : null,
       subtotal: total,
       finalTotal: finalTotal,
     };
@@ -2758,14 +2851,41 @@ const PDV = () => {
                     </div>
                     <div className="pdv-saque-preview-row">
                       <span>Cobrar na máquina:</span>
-                      <strong className="pdv-saque-machine">{formatCurrency(parseFloat(saqueValor) * (1 + taxaSaque / 100))}</strong>
+                      <strong className="pdv-saque-machine">{formatCurrency(parseFloat(saqueValor) * (1 + taxaSaque / 100) - saqueAvulsoDesconto)}</strong>
                     </div>
                     <div className="pdv-saque-preview-row pdv-saque-fee-row">
                       <span>Taxa ({taxaSaque}%):</span>
                       <span className="pdv-saque-fee">{formatCurrency(parseFloat(saqueValor) * (taxaSaque / 100))}</span>
                     </div>
+                    {saqueAvulsoDesconto > 0 && (
+                      <div className="pdv-saque-preview-row pdv-saque-fee-row">
+                        <span>Desconto na taxa:</span>
+                        <span className="pdv-saque-fee">- {formatCurrency(saqueAvulsoDesconto)}</span>
+                      </div>
+                    )}
                   </div>
                 )}
+                <div className="pdv-saque-field">
+                  <label className="sombra-modal">Desconto na taxa (opcional)</label>
+                  <div className="pdv-discount-row">
+                    <select value={saqueDescontoTipo} onChange={(e) => { setSaqueDescontoTipo(e.target.value); setSaqueDescontoValor(""); }}>
+                      <option value="">Sem desconto</option>
+                      <option value="percentual">% Desconto</option>
+                      <option value="valor">R$ Desconto</option>
+                    </select>
+                    {saqueDescontoTipo && (
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        placeholder={saqueDescontoTipo === "percentual" ? "%" : "R$"}
+                        value={saqueDescontoValor}
+                        onChange={(e) => setSaqueDescontoValor(e.target.value)}
+                        className="pdv-discount-input"
+                      />
+                    )}
+                  </div>
+                </div>
                 <div className="pdv-saque-field">
                   <label className="sombra-modal">Forma de pagamento do saque</label>
                   <select
@@ -3551,21 +3671,21 @@ const PDV = () => {
                 <div className="pdv-comandas-stats">
                   <div className="pdv-comandas-stat">
                     <span className="pdv-comandas-stat-label">Clientes com pendência</span>
-                    <strong className="pdv-comandas-stat-value">{comandasPendentes.filter(c => (c.name || "").toLowerCase().includes(comandasSearchTerm.toLowerCase())).length}</strong>
+                    <strong className="pdv-comandas-stat-value">{comandasPendentes.filter(c => contemTexto(c.name, comandasSearchTerm)).length}</strong>
                   </div>
                   <div className="pdv-comandas-stat">
                     <span className="pdv-comandas-stat-label">Comandas abertas</span>
-                    <strong className="pdv-comandas-stat-value">{comandasPendentes.filter(c => (c.name || "").toLowerCase().includes(comandasSearchTerm.toLowerCase())).reduce((s, c) => s + (c.comandas?.length || 0), 0)}</strong>
+                    <strong className="pdv-comandas-stat-value">{comandasPendentes.filter(c => contemTexto(c.name, comandasSearchTerm)).reduce((s, c) => s + (c.comandas?.length || 0), 0)}</strong>
                   </div>
                   <div className="pdv-comandas-stat">
                     <span className="pdv-comandas-stat-label">Total pendente</span>
-                    <strong className="pdv-comandas-stat-value pdv-comandas-stat-total">{formatCurrency(comandasPendentes.filter(c => (c.name || "").toLowerCase().includes(comandasSearchTerm.toLowerCase())).reduce((s, c) => s + (c.totalComandas || 0), 0))}</strong>
+                    <strong className="pdv-comandas-stat-value pdv-comandas-stat-total">{formatCurrency(comandasPendentes.filter(c => contemTexto(c.name, comandasSearchTerm)).reduce((s, c) => s + (c.totalComandas || 0), 0))}</strong>
                   </div>
                 </div>
 
                 <div className="pdv-comandas-client-list">
                   {comandasPendentes
-                    .filter(c => (c.name || "").toLowerCase().includes(comandasSearchTerm.toLowerCase()))
+                    .filter(c => contemTexto(c.name, comandasSearchTerm))
                     .map((cliente) => (
                       <div key={cliente.id} className="pdv-comanda-client-card">
                         <div className="pdv-comanda-client-header">
@@ -3625,7 +3745,7 @@ const PDV = () => {
                       </div>
                     ))}
 
-                  {comandasPendentes.filter(c => (c.name || "").toLowerCase().includes(comandasSearchTerm.toLowerCase())).length === 0 && (
+                  {comandasPendentes.filter(c => contemTexto(c.name, comandasSearchTerm)).length === 0 && (
                     <div className="pdv-comandas-empty-state">
                       <FaSearch size={30} />
                       <h4>Nenhum cliente encontrado</h4>
@@ -3663,7 +3783,7 @@ const PDV = () => {
               {/* Lista de produtos */}
               <div className="pdv-add-comanda-products">
                 {products
-                  .filter(p => p.name.toLowerCase().includes(addItemComandaSearch.toLowerCase()))
+                  .filter(p => contemTexto(p.name, addItemComandaSearch))
                   .slice(0, 20)
                   .map(product => (
                     <div key={product.id} className="pdv-add-comanda-product-row">
@@ -3673,7 +3793,7 @@ const PDV = () => {
                       </button>
                     </div>
                   ))}
-                {products.filter(p => p.name.toLowerCase().includes(addItemComandaSearch.toLowerCase())).length === 0 && (
+                {products.filter(p => contemTexto(p.name, addItemComandaSearch)).length === 0 && (
                   <p className="pdv-add-comanda-empty">Nenhum produto encontrado.</p>
                 )}
               </div>
@@ -4623,6 +4743,7 @@ const PDV = () => {
                           <th>Nome</th>
                           <th>Valor Interno</th>
                           <th>Status</th>
+                          <th>Taxa (%)</th>
                           <th>Maquininha (Point)</th>
                           <th>Ações</th>
                         </tr>
@@ -4636,6 +4757,20 @@ const PDV = () => {
                               <span className={`pdv-config-badge ${f.ativo ? "ativo" : "inativo"}`}>
                                 {f.ativo ? "Ativa" : "Inativa"}
                               </span>
+                            </td>
+                            <td>
+                              <input
+                                key={`${f.id}-${f.taxaPercentual || 0}`}
+                                type="number"
+                                min="0"
+                                max="100"
+                                step="0.01"
+                                style={{ width: 70 }}
+                                defaultValue={f.taxaPercentual || 0}
+                                title="Percentual descontado da venda nesta forma (taxa da maquininha/Pix)"
+                                onBlur={(e) => handleSalvarTaxaForma(f, e.target.value)}
+                                onKeyDown={(e) => e.key === "Enter" && e.target.blur()}
+                              />
                             </td>
                             <td className="pdv-point-forma-cell">
                               <label className="pdv-point-forma-toggle" title="Cobrar esta forma na maquininha Point">
@@ -4930,10 +5065,10 @@ const PDV = () => {
                 <span className="sombra-modal">Total Carrinho:</span>
                 <span className="sombra-modal" >{formatCurrency(total)}</span>
               </div>
-              {desconto > 0 && (
+              {descontoProdutos > 0 && (
                 <div className="summary-row pdv-summary-discount">
                   <span className="sombra-modal">Desconto:</span>
-                  <span className="sombra-modal">- {formatCurrency(desconto)}</span>
+                  <span className="sombra-modal">- {formatCurrency(descontoProdutos)}</span>
                 </div>
               )}
               <div className="summary-row pdv-summary-final">
@@ -4948,8 +5083,14 @@ const PDV = () => {
                   </div>
                   <div className="summary-row">
                     <span className="sombra-modal">Taxa do saque ({taxaSaque}%):</span>
-                    <span className="sombra-modal">+ {formatCurrency(saqueVendaFee)}</span>
+                    <span className="sombra-modal">+ {formatCurrency(saqueVendaFeeBruta)}</span>
                   </div>
+                  {descontoSaque > 0 && (
+                    <div className="summary-row pdv-summary-discount">
+                      <span className="sombra-modal">Desconto na taxa do saque:</span>
+                      <span className="sombra-modal">- {formatCurrency(descontoSaque)}</span>
+                    </div>
+                  )}
                   <div className="summary-row">
                     <span className="sombra-modal">Total Saque:</span>
                     <span className="sombra-modal">{formatCurrency(saqueVendaCobrar)}</span>
@@ -5003,7 +5144,7 @@ const PDV = () => {
                       </div>
                       <div className="pdv-client-dropdown-list">
                         {clientesFiado
-                          .filter(c => c.name.toLowerCase().includes(clientSearchTerm.toLowerCase()))
+                          .filter(c => contemTexto(c.name, clientSearchTerm))
                           .map(c => (
                             <div
                               key={c.id}
@@ -5019,7 +5160,7 @@ const PDV = () => {
                               {selectedClient?.id === c.id && <FaCheck size={12} />}
                             </div>
                           ))}
-                        {clientesFiado.filter(c => c.name.toLowerCase().includes(clientSearchTerm.toLowerCase())).length === 0 && (
+                        {clientesFiado.filter(c => contemTexto(c.name, clientSearchTerm)).length === 0 && (
                           <div className="pdv-client-dropdown-empty">Nenhum cliente encontrado</div>
                         )}
                       </div>
@@ -5229,6 +5370,7 @@ const PDV = () => {
                       <div className="pdv-point-status pdv-point-status-waiting">
                         <FaSpinner className="loading-iconn" /> <span>Aguardando o pagamento...</span>
                       </div>
+                      {pixAviso && <p className="pdv-pix-instrucao">{pixAviso}</p>}
                     </>
                   )}
                 </>
@@ -5248,8 +5390,13 @@ const PDV = () => {
             </div>
 
             <div className="modal-buttons">
+              {pixStatus === "waiting" && pixPodeVerificar && (
+                <button onClick={verificarPixManual} disabled={pixVerificando}>
+                  {pixVerificando ? "Consultando..." : "Verificar pagamento agora"}
+                </button>
+              )}
               {(pixStatus === "creating" || pixStatus === "waiting") && (
-                <button onClick={fecharModalPix}>Cancelar</button>
+                <button onClick={sairModalPix}>Sair da venda</button>
               )}
               {(pixStatus === "canceled" || pixStatus === "failed" || pixStatus === "expired") && (
                 <button onClick={fecharModalPix}>Fechar</button>
@@ -5484,7 +5631,7 @@ const PDV = () => {
           ) : (
             <div className="pdv-pedidos-list">
               {ultimosPedidos
-                .filter(p => p.customerName?.toLowerCase().includes(pedidosFiltro.toLowerCase()))
+                .filter(p => contemTexto(p.customerName, pedidosFiltro))
                 .map(pedido => (
                   <div key={pedido.id} className="pdv-pedido-card" onClick={() => setPedidoDetalhe(pedidoDetalhe?.id === pedido.id ? null : pedido)}>
                     <div className="pdv-pedido-card-header">

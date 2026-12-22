@@ -8,6 +8,8 @@ import Message from "./Message";
 const Fiado = ({ clients, setClients }) => {
   const [newClient, setNewClient] = useState("");
   const [confirmDelete, setConfirmDelete] = useState({ show: false, id: null });
+  const [editingId, setEditingId] = useState(null);
+  const [editingName, setEditingName] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
   const [isLoading, setIsLoading] = useState(false); // Estado de carregamento
   const navigate = useNavigate();
@@ -46,6 +48,36 @@ const Fiado = ({ clients, setClients }) => {
 
   const handleDeleteClient = (id) => {
     setConfirmDelete({ show: true, id });
+  };
+
+  const handleStartEdit = (client) => {
+    setEditingId(client.id);
+    setEditingName(client.name || "");
+  };
+
+  const handleCancelEdit = () => {
+    setEditingId(null);
+    setEditingName("");
+  };
+
+  const handleSaveClientName = (id) => {
+    const name = editingName.trim();
+    if (!name) {
+      setErrorMessage("Informe o nome do cliente.");
+      setTimeout(() => setErrorMessage(""), 4000);
+      return;
+    }
+    axios
+      .put(`https://api-start-pira.vercel.app/api/clients/${id}`, { name })
+      .then((response) => {
+        setClients(clients.map((client) => (client.id === id ? { ...client, name: response.data?.name ?? name } : client)));
+        handleCancelEdit();
+      })
+      .catch((error) => {
+        console.error("Erro ao editar cliente:", error);
+        setErrorMessage(error.response?.data?.error || "Erro ao editar o nome do cliente!");
+        setTimeout(() => setErrorMessage(""), 4000);
+      });
   };
 
   const confirmDeleteClient = () => {
@@ -87,10 +119,37 @@ const Fiado = ({ clients, setClients }) => {
       <ul>
         {clients.map((client) => (
           <li key={client.id}>
-            <span onClick={() => navigate(`/clients/${client.id}`)}>{client.name}</span>
-            <button className="delete-button" onClick={() => handleDeleteClient(client.id)}>
-              Excluir
-            </button>
+            {editingId === client.id ? (
+              <>
+                <input
+                  className="edit-client-input"
+                  type="text"
+                  value={editingName}
+                  autoFocus
+                  onChange={(e) => setEditingName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") handleSaveClientName(client.id);
+                    if (e.key === "Escape") handleCancelEdit();
+                  }}
+                />
+                <button className="edit-button" onClick={() => handleSaveClientName(client.id)}>
+                  Salvar
+                </button>
+                <button className="delete-button" onClick={handleCancelEdit}>
+                  Cancelar
+                </button>
+              </>
+            ) : (
+              <>
+                <span onClick={() => navigate(`/clients/${client.id}`)}>{client.name}</span>
+                <button className="edit-button" onClick={() => handleStartEdit(client)}>
+                  Editar
+                </button>
+                <button className="delete-button" onClick={() => handleDeleteClient(client.id)}>
+                  Excluir
+                </button>
+              </>
+            )}
           </li>
         ))}
       </ul>

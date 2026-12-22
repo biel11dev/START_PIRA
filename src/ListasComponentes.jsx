@@ -1,4 +1,5 @@
 import axios from "axios";
+import { contemTexto } from "./normalizarEntrada";
 import React, { useEffect, useState } from "react";
 import { FaSpinner, FaLayerGroup, FaTimes, FaCheck, FaPlus, FaPen, FaTrash, FaDownload } from "react-icons/fa";
 
@@ -108,11 +109,10 @@ export const ListasComponentesModal = ({ apiUrl, estoque, onClose, onMessage }) 
     }
   };
 
-  const termo = busca.trim().toLowerCase();
   const jaNaLista = new Set((form?.itens || []).map((i) => i.estoqueId));
   const resultados = form
     ? estoque
-        .filter((p) => !jaNaLista.has(p.id) && (!termo || `${p.name} ${p.unit}`.toLowerCase().includes(termo)))
+        .filter((p) => !jaNaLista.has(p.id) && contemTexto(`${p.name} ${p.unit}`, busca))
         .sort((a, b) => String(a.name).localeCompare(String(b.name), "pt-BR") || String(a.unit).localeCompare(String(b.unit), "pt-BR"))
     : [];
 
